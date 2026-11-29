@@ -54,6 +54,7 @@ task.js 里的前端也一样：它只是乐观地把 finish 写死为 1，并�
 import json
 import os
 import re
+import socket
 import sys
 import time
 
@@ -114,6 +115,30 @@ def normalize_token(raw):
     return raw, "裸 token"
 
 
+def force_ipv4():
+    """把 DNS 解析锁死在 IPv4，返回是否真的改了。
+
+    GitHub runner 是双栈出网的。2026-11-29 从 CI 日志确认：每次都是 nginx 502，
+    而同一时刻本机（IPv4）用同一个 token 一跑就成 —— 剩下的差别只有出口链路。
+    最省事的一刀就是把 IPv6 摘掉：有些 CDN 的边缘节点对 IPv6 回源处理得很差，
+    表现正好是 502（请求到了边缘，没到源站）。
+
+    想关掉：环境变量 ZHUTIX_IPV4=0。
+    """
+    if os.getenv("ZHUTIX_IPV4") == "0":
+        print("===> ZHUTIX_IPV4=0，保留系统默认地址族")
+        return False
+
+    original = socket.getaddrinfo
+
+    def ipv4_only(host, port, family=0, type=0, proto=0, flags=0):
+        return original(host, port, socket.AF_INET, type, proto, flags)
+
+    socket.getaddrinfo = ipv4_only
+    print("===> 已强制 IPv4 解析")
+    return True
+
+
 def make_session(token):
     """建带登录态的会话。头照抄浏览器里 axios 的默认值。"""
     session = requests.Session()
@@ -143,16 +168,51 @@ def _dump(name, data):
         return ""
 
 
-def call_api(session, action, label):
-    """打一个 B2 接口，返回解析后的 JSON。失败就地定性。"""
-    url = REST + action
-    try:
-        # B2 前端是 axios.post(url) 无 body；这里给个空对象，语义等价且不会踩 WAF 的空包规则
-        resp = session.post(url, json={}, timeout=25)
-    except requests.RequestException as err:
-        raise RuntimeError("%s 请求失败（网络问题，不是凭据问题）: %s" % (label, err))
+# 这些状态是「站点后端此刻不行」，等几秒重来往往就能过。
+# 401/403 不在此列 —— 那是结论，不是抖动，重试只会白等。
+RETRY_STATUS = (429, 500, 502, 503, 504)
 
-    text = resp.text or ""
+
+def call_api(session, action, label, tries=3):
+    """打一个 B2 接口，返回解析后的 JSON。失败就地定性。
+
+    502/503/504 会退避重试：致美化常年挂着「资源占用过大导致网站卡死」的公告，
+    nginx 502 是它的日常状态，不是我们的请求有问题。
+    """
+    url = REST + action
+    resp = None
+    for attempt in range(tries):
+        if attempt:
+            wait = 5 * attempt  # 5s / 10s
+            print("===> %s 第 %d 次重试（先等 %d 秒）" % (label, attempt, wait))
+            time.sleep(wait)
+        try:
+            # B2 前端是 axios.post(url) 无 body；这里给个空对象，语义等价且不会踩 WAF 的空包规则
+            resp = session.post(url, json={}, timeout=25)
+        except requests.RequestException as err:
+            if attempt + 1 == tries:
+                raise RuntimeError("%s 请求失败（网络问题，不是凭据问题）: %s" % (label, err))
+            print("[WARN] %s 请求异常，稍后重试: %s" % (label, err))
+            continue
+
+        if resp.status_code in RETRY_STATUS:
+            print("[WARN] %s 返回 HTTP %s（站点后端异常，不是凭据问题）" % (label, resp.status_code))
+            if attempt + 1 == tries:
+                _dump(
+                    "upstream_%s" % action,
+                    {"status": resp.status_code, "text": (resp.text or "")[:2000]},
+                )
+                raise RuntimeError(
+                    "%s 连续 %d 次 HTTP %s —— 站点后端挂了（nginx 回源失败），不是凭据问题。\n"
+                    "    致美化长期挂着「资源占用过大导致网站卡死」的公告，这是它的日常。\n"
+                    "    如果每天都卡在这里，说明这条链路（CI 出口 IP → 站点 CDN → 源站）不稳，"
+                    "该换跑法了（见 LOCAL_RUN.md 里聚宽改本机跑的先例）。"
+                    % (label, tries, resp.status_code)
+                )
+            continue
+        break
+
+    text = (resp.text or "") if resp is not None else ""
     try:
         body = resp.json()
     except ValueError:
@@ -263,7 +323,7 @@ def confirm_signed(session, before, tries=4):
     for attempt in range(tries):
         if attempt:
             time.sleep(2 * attempt)
-        data = call_api(session, "getTaskData", "回查任务列表")
+        data = call_api(session, "getTaskData", "回查任务列表", tries=2)
         _, item = find_mission(data)
         if not item:
             continue
@@ -378,6 +438,7 @@ def zhutix(cookie="", bot_id=""):
             % (how, TASK_PAGE, COOKIE_ENV)
         )
 
+    force_ipv4()
     session = make_session(token)
     status = "签到失败"
     note = ""

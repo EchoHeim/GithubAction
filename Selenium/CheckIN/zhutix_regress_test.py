@@ -13,7 +13,8 @@
 
 覆盖：T1~T2 凭据规整 / T3 找签到项 / T4 已签到不重复调 / T5 签到成功 /
 T6 调用报错但回查涨了 / T7 站点下线 / T8 真失败 / T9 登录态被拒 /
-T10 卡片内容 / T11 任务表里没有签到项
+T10 卡片内容 / T11 任务表里没有签到项 / T12 概况读不到不拖垮结论 /
+T13~T14 502 重试与放弃
 
 跑法：
     python -B Selenium/CheckIN/zhutix_regress_test.py
@@ -70,7 +71,7 @@ class FakeAPI(object):
         )
         self.calls = []
 
-    def __call__(self, session, action, label):
+    def __call__(self, session, action, label="", tries=3):
         self.calls.append(action)
         if action == "getTaskData":
             if self.auth_fail:
@@ -254,16 +255,75 @@ def test_summary_failure_not_fatal():
     """概况接口挂了不影响结论 —— 同 52pojie 读吾爱币的原则。"""
 
     class SummaryBroken(FakeAPI):
-        def __call__(self, session, action, label):
+        def __call__(self, session, action, label="", tries=3):
             if action == "getUserMission":
                 self.calls.append(action)
                 raise RuntimeError("读取签到概况 请求失败（网络问题）")
-            return FakeAPI.__call__(self, session, action, label)
+            return FakeAPI.__call__(self, session, action, label, tries)
 
     fake = SummaryBroken([task_payload(finish=1, times=1)])
     code, card, _ = run(fake)
     check(code == 0, "T12 概况读不到不该把已签到判成失败，实得 %s" % code)
     check("今日已签到" in card.get("status", ""), "T12 状态应保持已签到")
+
+
+# ───────────────────────── T13~T14 502 重试 ─────────────────────────
+
+
+class FakeResp(object):
+    def __init__(self, status, payload=None, text=""):
+        self.status_code = status
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+        return self._payload
+
+
+class FakeSession(object):
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+
+    def post(self, url, json=None, timeout=None):
+        self.calls += 1
+        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+
+
+def test_retry_on_502():
+    """502 是致美化日常（nginx 回源失败），抖两次之后能通就别判死。"""
+    session = FakeSession(
+        [
+            FakeResp(502, text="<html><head><title>502 Bad Gateway</title></head></html>"),
+            FakeResp(502, text="<html><head><title>502 Bad Gateway</title></head></html>"),
+            FakeResp(200, {"task": {"task_mission": {"name": "签到", "finish": 0, "times": 1}}}),
+        ]
+    )
+    with mock.patch.object(m, "_dump", lambda *a, **k: ""), mock.patch.object(
+        m.time, "sleep", lambda *_: None
+    ):
+        body = m.call_api(session, "getTaskData", "读取任务列表")
+    check(isinstance(body, dict) and "task" in body, "T13 重试后应拿到正常响应，实得 %r" % (body,))
+    check(session.calls == 3, "T13 应打 3 次（首调 + 2 次重试），实得 %d" % session.calls)
+
+
+def test_give_up_on_502():
+    """连续 502 要给一句能照着做的结论，而不是只扔个 JSON 解析错误。"""
+    session = FakeSession([FakeResp(502, text="<html>502 Bad Gateway</html>")])
+    err = None
+    try:
+        with mock.patch.object(m, "_dump", lambda *a, **k: ""), mock.patch.object(
+            m.time, "sleep", lambda *_: None
+        ):
+            m.call_api(session, "getTaskData", "读取任务列表")
+    except RuntimeError as exc:
+        err = str(exc)
+    check(bool(err), "T14 连续 502 应抛 RuntimeError")
+    check("连续 3 次" in (err or ""), "T14 结论应点明重试次数，实得 %r" % err)
+    check("不是凭据问题" in (err or ""), "T14 要排除「凭据问题」这条误导方向，实得 %r" % err)
+    check(session.calls == 3, "T14 默认重试 3 次，实得 %d" % session.calls)
 
 
 # ───────────────────────── 调度 ─────────────────────────
@@ -283,6 +343,8 @@ def main():
         test_no_mission_item,
         test_card_content,
         test_summary_failure_not_fatal,
+        test_retry_on_502,
+        test_give_up_on_502,
     ]
     for test in tests:
         before = len(fails)
