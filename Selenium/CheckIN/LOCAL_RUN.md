@@ -408,6 +408,63 @@ UTC 算的，写 `0 13` 会变成晚上 9 点）推一张卡片。这个 job **�
 > `pc-api.xuexi.cn` 是 `/open/api/auth/check`、`getGray` 用的，把积分路径拼到它上面
 > 一律返回 404「接口不存在」。
 
+### ⚠️ 致美化只能在**本机**跑（2026-11-29 定稿，别再往 CI 上搬）
+
+```bash
+# 双击也行
+Selenium\CheckIN\checkin_zhutix.bat
+```
+
+**结论先说**：GitHub runner 的出口 IP 到 zhutix 恒 **502 Bad Gateway**，
+请求根本没进到 WordPress。这不是代码问题，也不是凭据问题。
+
+CI 原话（两次运行、两版代码都试过）：
+
+```
+===> 凭据检查: token=233字（裸 token）
+===> 已强制 IPv4 解析
+[WARN] 读取任务列表 返回 HTTP 502（站点后端异常，不是凭据问题）
+===> 读取任务列表 第 1 次重试（先等 5 秒）
+[WARN] 读取任务列表 返回 HTTP 502
+===> 读取任务列表 第 2 次重试（先等 10 秒）
+[WARN] 读取任务列表 返回 HTTP 502
+RuntimeError: 读取任务列表 连续 3 次 HTTP 502
+```
+
+排查过的方向，都排除了：
+
+| 怀疑 | 结果 |
+|---|---|
+| token 不对 | 排除 —— 日志里 `token=233字`，和本机用的那个一模一样 |
+| IPv6 回源问题 | 排除 —— 加 `force_ipv4()` 后照样 502 |
+| 瞬时抖动 | 排除 —— 5s / 10s 退避重试三次，每次都是 502 |
+| 请求体 / UA / 请求头 | 排除 —— 本机和 CI 跑的是同一份代码 |
+
+剩下唯一解释：**站点 CDN 对 GitHub 的出口 IP 段回源失败**。同一时刻、同一个 token，
+本机（国内 IP）一跑就出 `签到成功（1/1）`。跟聚宽那次一个套路（那个是地区风控），
+标准解法也一样 —— 搬回本机。
+
+**本机怎么定时**
+
+任务计划程序 → 创建基本任务 → 每天 → 启动程序 → 选 `checkin_zhutix.bat`：
+
+- 时间建议 **07:30**（比 CI 原来的 6:22 晚一点，避开站点凌晨的后台任务）
+- 勾上「如果错过计划开始时间，尽快启动」—— 电脑睡眠/关机时任务不会补跑，这勾能救回来
+- 「起始于」留空即可，bat 里自己 `cd` 到仓库根
+
+**要恢复 CI 的话**
+
+`.github/workflows/check_in.yml` 里那一步还留着，但条件改成了
+`if: inputs.site == 'zhutix'` —— 只认手动明确选中，定时和选 `all` 都不跑，
+免得每天白红一次。哪天站点那条链路通了，把条件换回
+`github.event_name == 'schedule' || inputs.site == 'all' || inputs.site == 'zhutix'` 即可。
+
+**凭据**
+
+本机从 `Selenium/CheckIN/.env.local` 读 `ZHUTIX_COOKIE`（已 gitignore）。
+`FEISHU_BOT_ID` 也填这里才会推卡片，值同 GitHub Secret。
+取 token 的方法见下面「致美化 Cookie 怎么取」。
+
 ### 致美化 Cookie 怎么取（2026-11-26 定稿）
 
 ```bash
