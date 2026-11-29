@@ -251,11 +251,11 @@ def read_summary(session):
 def confirm_signed(session, before, tries=4):
     """回查签到项，任意一次看到 finish 涨了就算过，返回 (finish, times)。
 
-    ⚠️ 为什么要重试：B2 有对象缓存，`userMission` 写完之后 `getTaskData` 未必立刻读得到新值。
-    2026-11-27 CI 首跑就栽在这儿 —— 签到其实加上了（锋币 2→3、任务 1/1），
-    但只等 1.5 秒回查，读到的还是旧值 0/1，被判「签到未生效」，整个 job 标红。
-    本地复现不出来，因为本机请求走的是另一条缓存路径。
-    间隔 2/4/6 秒递增，总共不到 15 秒；拿这个换一个不冤枉人的结论，很划算。
+    ⚠️ 为什么重试：接口写入和任务列表读取之间隔着对象缓存，未必立刻可见。
+    2026-11-27/28 两次 CI 失败一度被归因成这个 —— **后来证明不是**，
+    那两次压根没签到，锋币记录里 11-26 之后一片空白（2→3 那 1 分是评论奖励，不是签到）。
+    真正的原因在 CI 侧，本地永远复现不出来（本地同 token 一跑就成功）。
+    但重试本身该留着：只在回查撞上缓存时，单次读会把「签上了」判成「没生效」，纯冤枉。
     """
     finish = before
     times = 1
@@ -322,6 +322,39 @@ def notify(bot_id, status, days="", credit="", progress="", note=""):
         print("===> 飞书卡片已推送" if sent else "===> [WARN] 飞书卡片没发出去，原因见上一行")
     except Exception as err:
         print("[WARN] 飞书推送异常（不影响签到结果）: %s" % err)
+
+
+def write_step_summary(status, token_len, days="", credit="", progress="", note=""):
+    """把结论写进 GitHub Actions 的 Step Summary。
+
+    为什么要这个：job 日志要仓库 admin 权限才拉得到（公开仓库也一样，实测回
+    「Must have admin rights to Repository」，网页版日志又是 JS 动态加载，抓不到），
+    而 summary 就贴在 run 页面最上面。
+    出问题时不用再靠转述猜 —— 点开运行记录，token 有没有收到、卡在哪一步，一眼看完。
+    """
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not path:
+        return  # 本机跑没有这个环境变量，正常跳过
+
+    rows = [("结果", status), ("收到的 token", "%d 字" % token_len)]
+    if days not in ("", None):
+        rows.append(("连续签到", "%s 天" % days))
+    if credit not in ("", None):
+        rows.append(("锋币余额", str(credit)))
+    if progress:
+        rows.append(("今日其它任务", progress))
+    if note:
+        rows.append(("备注", note))
+
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("## 致美化签到\n\n| 项 | 值 |\n|---|---|\n")
+            for key, value in rows:
+                # 竖线会把 markdown 表格拆坏，备注里出现就得转义
+                handle.write("| %s | %s |\n" % (key, str(value).replace("|", "\\|")))
+            handle.write("\n")
+    except OSError as err:
+        print("[WARN] 写 step summary 失败（不影响签到）: %s" % err)
 
 
 def resolve_credentials(argv):
@@ -431,6 +464,8 @@ def zhutix(cookie="", bot_id=""):
     finally:
         # 无条件调用：没配机器人时由 notify 自己喊一声，别让「静默不推」看起来像「推了没收到」
         notify(bot_id, status, days, credit, progress, note)
+        # 同时写一份到 Actions 页面顶部，免得每次排查都得翻长日志
+        write_step_summary(status, len(token), days, credit, progress, note)
 
     if not ok:
         sys.exit("[X] 签到没通过：%s" % status)
