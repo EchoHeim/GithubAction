@@ -7,7 +7,17 @@ on:
     branches: [master]
   schedule:
     # * is a special character in YAML so you have to quote this string
-    - cron: "0 1-23/2 * * *"
+    #
+    # 为什么分钟是 17 而不是 0：
+    #   GitHub 官方文档写明 schedule 事件在「整点」这类高负载时段会被延迟甚至丢弃
+    #   （High load times include the start of every hour / some queued jobs may be dropped），
+    #   所以刻意避开 :00、:30 这类拥挤窗口。
+    #
+    # 为什么是 1-23/3：
+    #   step=3 → UTC 1,4,7,10,13,16,19,22 共 8 个，末班 22 到次日 1 也是 3 小时，
+    #   间隔完全均匀，即每天 8 次；
+    #   对应北京时间 09,12,15,18,21,00,03,06。
+    - cron: "17 1-23/3 * * *"
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 

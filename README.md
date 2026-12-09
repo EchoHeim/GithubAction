@@ -57,7 +57,7 @@ python Selenium/CheckIN/run_local.py all
 
 ## 2. 富途种子
 
-工作流：`futu_seed.yml`（每两小时一次）
+工作流：`futu_seed.yml`（每三小时一次，每天 8 次，北京时间 09/12/15/18/21/00/03/06）
 
 自动给[富途种子](https://seed.futunn.com/?lang=zh-cn&panel=cultureroom)浇水、帮好友施肥。
 脚本在 `Selenium/Futu/SeedFarm.py`。
