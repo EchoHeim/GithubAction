@@ -25,10 +25,11 @@ Weather/               wttr.in 取天气 + 邮件发送
 
 ## 1. 网站签到
 
-工作流：`check_in.yml`（每天 22:22 UTC = 北京时间次日 6:22）
+工作流：`check_in.yml`（每天北京时间 09:00，由 [`Cloudflare/github-cron/`](./Cloudflare/github-cron/README.md) 打 `workflow_dispatch` 触发）
 
 目前 Actions 里跑的站点：**V2EX、掘金**（52pojie、学习强国、致美化已暂停）。
-也可以在 Actions 页手动触发时选站点（`all` / `v2ex` / `52pojie` / `juejin` / `xuexi` / `zhutix`）。
+也可以在 Actions 页手动触发时选站点（`scheduled` / `all` / `v2ex` / `52pojie` / `juejin` / `xuexi` / `zhutix`）。
+`scheduled` 就是原来「定时」那个口径（V2EX + 掘金），不含已停的学习强国 —— 外部 dispatch 用的就是它。
 
 各站点脚本在 [`Selenium/CheckIN/`](./Selenium/CheckIN/README.md)：
 
@@ -63,7 +64,7 @@ python Selenium/CheckIN/run_local.py all
 自动给[富途种子](https://seed.futunn.com/?lang=zh-cn&panel=cultureroom)浇水、帮好友施肥。
 脚本在 `Selenium/Futu/SeedFarm.py`。
 
-**触发方式**：主力是 [`Cloudflare/futu-seed-cron/`](./Cloudflare/futu-seed-cron/README.md)
+**触发方式**：主力是 [`Cloudflare/github-cron/`](./Cloudflare/github-cron/README.md)
 里的 Cloudflare Worker —— Cron Trigger 每 3 小时打一次 `workflow_dispatch`，
 准 8 次/天（北京时间 09:07 / 12:07 / 15:07 / 18:07 / 21:07 / 00:07 / 03:07 / 06:07）。
 `futu_seed.yml` 里的 cron 只在 Worker 挂掉时补位。

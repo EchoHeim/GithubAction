@@ -8,7 +8,7 @@ on:
   schedule:
     # * is a special character in YAML so you have to quote this string
     #
-    # ⚠️ 这条 cron 只是兜底，不是主力触发器。真正的定时在 Cloudflare/futu-seed-cron/
+    # ⚠️ 这条 cron 只是兜底，不是主力触发器。真正的定时在 Cloudflare/github-cron/
     #   （Cloudflare Cron Trigger → POST dispatches 接口 → workflow_dispatch）。
     #
     # 为什么不信 cron：

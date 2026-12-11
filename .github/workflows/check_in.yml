@@ -5,9 +5,15 @@ on:
   # Triggers the workflow on push or pull request events but only for the main branch
   # push:
   #   branches: [ master ]
-  schedule:
-    - cron: "22 22 * * *"
+  # 定时已挪出仓库：Cloudflare Cron Trigger 每天 UTC 01:00（北京 09:00）打一次
+  # workflow_dispatch，见 Cloudflare/github-cron/。
+  # 原来这里是 - cron: "22 22 * * *"（北京次日 06:22），实测被 GitHub 拖到 12 小时以上
+  # 才建 run（12-10 那次是 18:29 跑的），所以不再依赖它。
+  # 要恢复兜底就取消下面两行注释 —— 但 Worker 没停的话会变成一天两次。
+  # schedule:
+  #   - cron: "22 22 * * *"
   # Allows you to run this workflow manually from the Actions tab
+  # 外部定时 dispatch 走的也是这个事件类型，inputs.site 传 scheduled。
   workflow_dispatch:
     inputs:
       site:
@@ -17,6 +23,9 @@ on:
         type: choice
         options:
           - all
+          # scheduled = 原来「定时」那个口径（V2EX + 掘金），不含已停的学习强国。
+          # 外部 dispatch 用这个值，别用 all（all 会把 xuexi 也拽起来）。
+          - scheduled
           - v2ex
           # 52pojie 已暂停（2026-10-21），选它会直接跳过、什么都不跑
           - 52pojie
@@ -76,7 +85,7 @@ jobs:
         run: python -B -m Selenium.CheckIN.fishpi "$CHECKIN_USERNAME" "$CHECKIN_PASSWORD" "$FEISHU_BOT_ID"
 
       - name: Check in V2EX
-        if: ${{ always() && (github.event_name == 'schedule' || inputs.site == 'all' || inputs.site == 'v2ex') }}
+        if: ${{ always() && (github.event_name == 'schedule' || inputs.site == 'scheduled' || inputs.site == 'all' || inputs.site == 'v2ex') }}
         timeout-minutes: 12
         env:
           V2EX_USERNAME: ${{ secrets.V2EX_USERNAME }}
@@ -139,7 +148,7 @@ jobs:
       # ⚠️ 凭据同时兼容两种存放位置：Secrets 优先，其次 Variables（有人会存在 Variables 里，
       #    而 `secrets.X` 取不到 → 现象是「账号传进来了、密码却是空的」）。
       - name: Check in JueJin
-        if: ${{ always() && (github.event_name == 'schedule' || inputs.site == 'all' || inputs.site == 'juejin') }}
+        if: ${{ always() && (github.event_name == 'schedule' || inputs.site == 'scheduled' || inputs.site == 'all' || inputs.site == 'juejin') }}
         timeout-minutes: 15
         env:
           JUEJIN_COOKIE: ${{ secrets.JUEJIN_COOKIE || vars.JUEJIN_COOKIE }}
@@ -165,6 +174,8 @@ jobs:
         # 2026-11-26 12:11 那次整个「网站签到」挂在 XueXi 这步，V2EX / 掘金都是 success，
         # 大概率是 XUEXI_COOKIE 里的 token 过期。先把**自动跑**停掉，免得每天一红。
         # 只停 schedule：手动触发仍可选 xuexi（或 all），换完 token 先手动验一次，再恢复定时。
+        # 顺带说明：外部 dispatch 用的是 inputs.site=scheduled，不等于 all，
+        # 所以每天的自动运行也不会碰它 —— 正是这里想要的效果。
         # 要恢复定时，把这行 if 换回：
         # if: ${{ always() && (github.event_name == 'schedule' || inputs.site == 'all' || inputs.site == 'xuexi') }}
         if: ${{ always() && github.event_name != 'schedule' && (inputs.site == 'all' || inputs.site == 'xuexi') }}

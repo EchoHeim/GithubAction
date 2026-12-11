@@ -1,0 +1,14 @@
+name = "github-cron"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Cloudflare 的 cron 一律按 UTC；到点后 scheduled() 拿到的 event.cron
+# 就是这里命中的字符串，src/index.js 的 SCHEDULE 用它反查要触发哪个 workflow。
+# 两边必须保持一致：加了 cron 不往 SCHEDULE 里加映射，只会打一行 unmapped-cron 日志。
+[triggers]
+crons = [
+  # 富途种子：北京 09:07 / 12:07 / 15:07 / 18:07 / 21:07 / 00:07 / 03:07 / 06:07 = 8 次/天
+  "7 1,4,7,10,13,16,19,22 * * *",
+  # 网站签到：北京 09:00，一天一次
+  "0 1 * * *",
+]
