@@ -8,18 +8,31 @@ on:
   schedule:
     # * is a special character in YAML so you have to quote this string
     #
-    # 为什么分钟是 17 而不是 0：
-    #   GitHub 官方文档写明 schedule 事件在「整点」这类高负载时段会被延迟甚至丢弃
-    #   （High load times include the start of every hour / some queued jobs may be dropped），
-    #   所以刻意避开 :00、:30 这类拥挤窗口。
+    # ⚠️ 这条 cron 只是兜底，不是主力触发器。真正的定时在 Cloudflare/futu-seed-cron/
+    #   （Cloudflare Cron Trigger → POST dispatches 接口 → workflow_dispatch）。
     #
-    # 为什么是 1-23/3：
-    #   step=3 → UTC 1,4,7,10,13,16,19,22 共 8 个，末班 22 到次日 1 也是 3 小时，
-    #   间隔完全均匀，即每天 8 次；
-    #   对应北京时间 09,12,15,18,21,00,03,06。
+    # 为什么不信 cron：
+    #   12-09 09:33 把 cron 从 12 点/天降到 8 点/天，到 12-11 该跑 15 次，实际 3 次（20%），
+    #   间隔 14h22 / 19h09，还普遍晚 1~2 小时；改之前 12 点/天时同样是 2 次/天。
+    #   → 不是"点不够多"，是这个仓库的 schedule 被整体降频合并。旁证：同仓库
+    #   「网站签到」一天只有一个 cron 点，实际晚 12 小时才跑。
+    #   所以别在这里加点数，加了也白加。
+    #
+    # 为什么分钟是 17、为什么是 1-23/3：
+    #   step=3 → UTC 1,4,7,10,13,16,19,22 共 8 个点，末班 22 到次日 1 也是 3 小时，
+    #   间隔均匀，对应北京时间 09,12,15,18,21,00,03,06；
+    #   分钟避开 :00 的整点拥塞窗口（schedule 在整点更容易被延迟或丢弃）。
     - cron: "17 1-23/3 * * *"
   # Allows you to run this workflow manually from the Actions tab
+  # 外部定时 dispatch 走的也是这个事件类型。
   workflow_dispatch:
+
+# 同一时刻只允许一个富途种子任务在跑：
+# 外部 dispatch 和上面的 cron 兜底可能撞在一起，两个 Chrome 同时登同一账号
+# 轻则互相踢下线，重则触发风控。排队而不取消，前一个跑完接着跑后一个。
+concurrency:
+  group: futu-seed
+  cancel-in-progress: false
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:

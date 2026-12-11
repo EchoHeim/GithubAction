@@ -12,6 +12,7 @@
 
 ```text
 .github/workflows/     五个工作流，仓库的调度入口
+Cloudflare/            仓库外的定时器（替 GitHub schedule 兜不住的班）
 Selenium/              Selenium 签到工具本体
   CheckIN/             各站点签到脚本 + 本地运行器
   CleanRuns/           批量删除历史 workflow run（CDP 版）
@@ -57,10 +58,20 @@ python Selenium/CheckIN/run_local.py all
 
 ## 2. 富途种子
 
-工作流：`futu_seed.yml`（每三小时一次，每天 8 次，北京时间 09/12/15/18/21/00/03/06）
+工作流：`futu_seed.yml`
 
 自动给[富途种子](https://seed.futunn.com/?lang=zh-cn&panel=cultureroom)浇水、帮好友施肥。
 脚本在 `Selenium/Futu/SeedFarm.py`。
+
+**触发方式**：主力是 [`Cloudflare/futu-seed-cron/`](./Cloudflare/futu-seed-cron/README.md)
+里的 Cloudflare Worker —— Cron Trigger 每 3 小时打一次 `workflow_dispatch`，
+准 8 次/天（北京时间 09:07 / 12:07 / 15:07 / 18:07 / 21:07 / 00:07 / 03:07 / 06:07）。
+`futu_seed.yml` 里的 cron 只在 Worker 挂掉时补位。
+
+> 为什么不靠 cron：GitHub 的 schedule 是 best-effort，本仓库实测只有约 20% 的触发点
+> 真的会被执行 —— 12 点/天和 8 点/天，实际都是 2 次/天，还普遍晚 1~2 小时才建 run。
+> 加 cron 点数没有意义，定时得挪到仓库外面做。
+
 
 ## 3. 天气预报
 
