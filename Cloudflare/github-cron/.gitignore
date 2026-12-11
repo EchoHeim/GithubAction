@@ -1,3 +1,7 @@
 node_modules/
 .wrangler/
 .dev.vars
+
+# 本地放凭据的地方（setup.ps1 会读），绝不入库
+.gh_token
+.cf_token

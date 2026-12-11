@@ -8,6 +8,9 @@
 | 富途种子 `futu_seed.yml` | 09:07 / 12:07 / 15:07 / 18:07 / 21:07 / 00:07 / 03:07 / 06:07 | 8 次/天 | — |
 | 网站签到 `check_in.yml` | 09:00 | 1 次/天 | `site: scheduled` |
 
+线上：**<https://github-cron.shilong-native.workers.dev>**（`/health` 可探活，
+`/run?key=…` 需 `TRIGGER_KEY`）
+
 ## 为什么要这个东西
 
 GitHub 的 `schedule` 是 best-effort，这个仓库实测已经被降到 **约 2 次/天**：
@@ -83,17 +86,37 @@ npx --yes wrangler@4 login
 "\\fs.local\工程\05黄世龙\GithubAction\Cloudflare\github-cron\deploy.cmd" -DryRun
 ```
 
-## 4. 存密钥 + 部署
+## 4. 部署：一条命令
+
+先在本目录放两个文件（都已在 `.gitignore` 里，绝不入库），各一行：
+
+| 文件 | 内容 |
+|---|---|
+| `.cf_token` | Cloudflare API Token |
+| `.gh_token` | GitHub PAT（`github_pat_...`） |
 
 ```bat
-:: 在 X:\05黄世龙\GithubAction\Cloudflare\github-cron 下（解法 A）
-deploy.cmd -Token github_pat_xxx -TriggerKey my-key
+setup.cmd
 ```
 
-`deploy.cmd` 把 `-Token` 写进 secret `GH_TOKEN`、`-TriggerKey` 写进 `TRIGGER_KEY`，
-然后 `wrangler deploy`。密钥存在 Cloudflare 侧，不进仓库、不出现在 `wrangler.toml` 里。
+它就干完四件事：检查认证 → `wrangler deploy`（顺带装上两条 cron）→ 写 secret
+`GH_TOKEN` / 自动生成 `TRIGGER_KEY` → 打 `/health` 和 `/run` 现场验活，最后打印
+worker 域名和两条 cron 供你核账。
 
-部署输出会给一个 `https://github-cron.<你的子域>.workers.dev`。
+只改代码、不动密钥时用 **`deploy.cmd`** 就够了（`deploy.cmd -DryRun` 只打包）。
+
+> **执行顺序不能反**：`wrangler secret put` 要求的脚本必须已经存在，所以 setup.ps1
+> 是先 deploy 再写 secret。反过来的报错是 Cloudflare 的 404/403，很容易误判成权限问题。
+
+## 踩过的坑（都是实际撞出来的）
+
+| 现象 | 真因 |
+|---|---|
+| `wrangler deploy` 报 `You need to register a workers.dev subdomain`，但 Dashboard 里明明有 `xxx.workers.dev` | token 少了 `帐户设置: 读取/编辑`，读不到 subdomain 字段，wrangler 据此误判成"没注册"。补上即可，不用真去建子域 |
+| `wrangler deploy` 报 `No access to the specified resource`（`/workers/scripts/...`） | 选了 `Workers: 编辑`，但那个组不管脚本上传。要选 **`Workers 脚本: 编辑`**（两个不同的权限组，中文只差两个字） |
+| `PUT /accounts/{id}/workers/subdomain` 报 `Authentication error`；`POST` 报 `Method not allowed for this authentication scheme` | 子域只能从 Dashboard 或全局 API Key 改，API Token 这条路走不通 |
+| `wrangler login` 报 `Timed out waiting for authorization code` | OAuth 回调只等两三分钟，注册新号来不及；先把 dash 登好再来 |
+| `Unable to resolve Cloudflare's API hostname` | 这台机器 DNS 偶发抖动，setup.ps1 已内置 3 次重试 |
 
 ## 验证
 
