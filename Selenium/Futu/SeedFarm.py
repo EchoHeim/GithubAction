@@ -887,31 +887,39 @@ def farm(browser):
         water_button = find_water_button(browser)
 
     watered = False
+    after_count = before_count          # 没浇成时保持原值；额度用尽就是 0
+    water_warning = None                # 浇水环节的软失败：只警告，不阻断后面的好友施肥
     if matured:
         print("\n==== 种子已成熟，跳过自家浇水，直接去好友列表 ====\n")
     elif before_count > 0:
         if water_button is None:
             water_button = find_water_button(browser)
         if water_button is None:
-            raise AssertionError("今日仍有 %d 次浇水机会，但找不到浇水按钮" % before_count)
-        browser.execute_script("arguments[0].click();", water_button)
+            water_warning = "今日仍有 %d 次浇水机会，但找不到浇水按钮" % before_count
+            print("[WARN] %s —— 跳过浇水，继续去好友列表\n" % water_warning)
+        else:
+            browser.execute_script("arguments[0].click();", water_button)
 
-        def water_count_decreased(d):
-            for badge in d.find_elements(
-                By.CSS_SELECTOR, ".opBtn.waterBtn .water_num"
-            ):
-                raw_count = (badge.get_attribute("textContent") or "").strip()
-                if raw_count.isdigit() and int(raw_count) < before_count:
-                    return (int(raw_count),)
-            return False
+            def water_count_decreased(d):
+                for badge in d.find_elements(
+                    By.CSS_SELECTOR, ".opBtn.waterBtn .water_num"
+                ):
+                    raw_count = (badge.get_attribute("textContent") or "").strip()
+                    if raw_count.isdigit() and int(raw_count) < before_count:
+                        return (int(raw_count),)
+                return False
 
-        try:
-            after_count = WebDriverWait(browser, 15).until(water_count_decreased)[0]
-        except Exception as e:
-            raise AssertionError("已触发浇水，但剩余次数没有减少") from e
-
-        watered = True
-        print("\n==== 已给当前种子浇水，今日剩余 %d 次 ====\n" % after_count)
+            try:
+                after_count = WebDriverWait(browser, 15).until(water_count_decreased)[0]
+                watered = True
+                print("\n==== 已给当前种子浇水，今日剩余 %d 次 ====\n" % after_count)
+            except Exception as e:
+                # 以前这里直接 raise，于是"浇水被拒"就把整趟 run 判死 ——
+                # 后面的好友施肥一次都没执行，等于白跑还给 Actions 添一条红。
+                # 富途确实会接受点击但计数不刷新（或额度已在别处用掉），
+                # 这属于业务上的"这次没浇上"，不是脚本坏了，所以降级成警告继续走。
+                water_warning = "已触发浇水，但剩余次数没有减少（仍显示 %d 次）" % before_count
+                print("[WARN] %s：%s —— 继续去好友列表\n" % (water_warning, e))
     else:
         print("\n==== 今日浇水次数已用完，继续检查可施肥好友 ====\n")
 
@@ -971,14 +979,24 @@ def farm(browser):
         water_summary = "🌾 种子已成熟，本次未浇水（已单独发飞书提醒）"
     elif watered:
         water_summary = "💧 已给当前种子浇水"
+    elif water_warning:
+        water_summary = "⚠️ 浇水未生效，本次跳过"
     else:
         water_summary = "💧 今日浇水次数已用完"
+
+    # 剩余次数单独发一行：多少是判断"要不要再跑一趟"的唯一依据，
+    # 之前只写在日志里，翻 Actions 才知道，卡片上没有。
+    water_left = "未知" if after_count is None else "%d 次" % after_count
+
     msg = (
         "<font color='green'> %s </font>\n" % water_summary
-        + "<font color='blue'> 🌱 已给 %d 位好友施肥 </font>" % fertilized
+        + "<font color='blue'> 🌱 已给 %d 位好友施肥 </font>\n" % fertilized
+        + "<font color='grey'> 💧 今日剩余浇水次数：%s </font>" % water_left
     )
+    if water_warning:
+        msg += "\n<font color='red'> ⚠️ %s </font>" % water_warning
     Feishu_SendCardMsg(bot_id, title, msg)
-    print("==== 施肥成功 %d 位好友 ====" % fertilized)
+    print("==== 施肥成功 %d 位好友；今日剩余浇水 %s ====" % (fertilized, water_left))
 
 
 def main():
